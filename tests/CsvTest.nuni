@@ -1,6 +1,6 @@
 module CsvTest exposing (names, reading, streams, writing)
 
-import Bytes exposing (Bytes)
+import Bytes
 import Codec exposing (Decode, Encode)
 import Csv
 import Date exposing (Date)
