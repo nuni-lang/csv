@@ -36,9 +36,8 @@ The columns are found by the names in the first row, in any order. What may be l
 
 All of it: `nuni doc Csv`.
 
-## Where it is made
+## Status
 
-This repository is written from [`packages/csv`](https://github.com/nuni-lang/nuni/tree/master/packages/csv) of nuni, where its issues and
-changes belong. nuni is an alpha version, so both may change.
+nuni is an alpha version, so both the language and this package may change.
 
 It is under the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), as you like.
