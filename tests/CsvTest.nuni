@@ -1,4 +1,4 @@
-module CsvTest exposing (names, reading, streams, writing)
+module CsvTest exposing (names, reading, shared, streams, writing)
 
 import Bytes
 import Codec exposing (Decode, Encode)
@@ -6,6 +6,9 @@ import Csv
 import Date exposing (Date)
 import Dict
 import Expect
+import File
+import Json
+import Path
 import Stream
 import Task
 import Test exposing (Test, describe, task, test)
@@ -36,6 +39,26 @@ reading =
         , test "a quote that is not closed" <|
             \_ -> Csv.toRows ',' "a\n\nb,\"c\nd\n" |> Expect.equal (Err { row = 3, reason = "a quote is not closed" })
         ]
+
+
+type alias Case =
+    { name : String, text : String, rows : List (List String) }
+
+
+{-| The cases of <https://github.com/max-mapper/csv-spectrum> (BSD-2-Clause, max ogden), but `location_coordinates`, whose text and rows have different numbers.
+-}
+shared : Test
+shared =
+    task "the cases that readers share" <|
+        do
+            text <- File.read (Path.from "tests/csv-spectrum.json") |> Task.mapError File.errorToString
+            all <- Json.decode text |> Result.mapError Json.errorToString |> Task.fromResult
+            Task.succeed (Expect.equal ( 11, [] ) ( List.length all, List.filter (\one -> Csv.toRows ',' one.text /= Ok one.rows) all |> List.map caseName ))
+
+
+caseName : Case -> String
+caseName one =
+    one.name
 
 
 type Kind
