@@ -82,7 +82,7 @@ asResult ( _, values, wrong ) =
 
 
 {-| The rows of a file, a request and so on, as values, each when it is there. The separator is mostly `,`, or `;` where numbers have a comma, or
-`'\t'`.
+`'\t'`. Any character can be one but `"`, those that end a line and `'\u{FEFF}'`, the mark that some programs write before a text.
 
     import File
     import Path exposing (Path)
@@ -275,10 +275,11 @@ type alias Row =
     { number : Int, cells : List String }
 
 
-{-| What was read so far: where in a cell it is, the cells of this row, what there is of the last, and the number of the row.
+{-| What was read so far: where in a cell it is, the cells of this row, what there is of the last, and the number of the row. `held` may be the first bytes of a separator, of which
+the others come later.
 -}
 type alias Reading =
-    { mode : Mode, cells : List String, cell : Bytes, number : Int }
+    { mode : Mode, cells : List String, cell : Bytes, held : Bytes, number : Int }
 
 
 type Mode
@@ -300,33 +301,68 @@ separatedBy separator =
         byte =
             Bytes.fromString (String.fromChar separator)
     in
-    { byte, special = Bytes.append (Bytes.fromString "\n\u{000D}") byte }
+    { byte, special = Bytes.append (Bytes.fromString "\n\u{000D}") (Bytes.slice 0 1 byte) }
+
+
+{-| Where a cell ends. Other letters can begin with the same byte as the separator, as `´` and `·` do.
+-}
+endOfCell : Separator -> Int -> Bytes -> Maybe Int
+endOfCell separator i bytes =
+    case Bytes.indexOfAny separator.special i bytes of
+        Nothing ->
+            Nothing
+
+        Just at ->
+            if Bytes.width separator.byte == 1 || Bytes.get at bytes /= Bytes.get 0 separator.byte || Bytes.slice at (at + Bytes.width separator.byte) bytes == separator.byte then
+                Just at
+
+            else
+                endOfCell separator (at + 1) bytes
+
+
+{-| Where the bytes end that are part of a cell for sure, as what follows cannot begin a separator.
+-}
+certain : Separator -> Bytes -> Int -> Int
+certain separator bytes size =
+    let
+        left =
+            Bytes.width bytes - size
+    in
+    if left == 0 || Bytes.slice size (Bytes.width bytes) bytes == Bytes.slice 0 left separator.byte then
+        size
+
+    else
+        certain separator bytes (size + 1)
 
 
 start : Reading
 start =
-    { mode = Mark 0, cells = [], cell = Bytes.empty, number = 1 }
+    { mode = Mark 0, cells = [], cell = Bytes.empty, held = Bytes.empty, number = 1 }
 
 
 {-| All rows that end in these bytes.
 -}
 read : Separator -> Bytes -> Reading -> ( Reading, List Row )
 read separator bytes reading =
-    from separator bytes 0 reading.mode reading.cells reading.cell reading.number []
+    from separator (joined reading.held bytes) 0 reading.mode reading.cells reading.cell reading.number []
 
 
 from : Separator -> Bytes -> Int -> Mode -> List String -> Bytes -> Int -> List Row -> ( Reading, List Row )
 from separator bytes i mode cells cell number found =
     case Bytes.get i bytes of
         Nothing ->
-            ( { mode, cells, cell, number }, found )
+            ( { mode, cells, cell, held = Bytes.empty, number }, found )
 
         Just byte ->
             case mode of
                 Plain ->
-                    case Bytes.indexOfAny separator.special i bytes of
+                    case endOfCell separator i bytes of
                         Nothing ->
-                            ( { mode, cells, cell = joined cell (Bytes.slice i (Bytes.width bytes) bytes), number }, found )
+                            let
+                                end =
+                                    certain separator bytes (max i (Bytes.width bytes - Bytes.width separator.byte + 1))
+                            in
+                            ( { mode, cells, cell = joined cell (Bytes.slice i end bytes), held = Bytes.slice end (Bytes.width bytes) bytes, number }, found )
 
                         Just end ->
                             let
@@ -359,7 +395,7 @@ from separator bytes i mode cells cell number found =
                 Quoted ->
                     case Bytes.indexOf quote i bytes of
                         Nothing ->
-                            ( { mode, cells, cell = joined cell (Bytes.slice i (Bytes.width bytes) bytes), number }, found )
+                            ( { mode, cells, cell = joined cell (Bytes.slice i (Bytes.width bytes) bytes), held = Bytes.empty, number }, found )
 
                         Just end ->
                             from separator bytes (end + 1) Quote cells (joined cell (Bytes.slice i end bytes)) number found
@@ -406,13 +442,17 @@ from separator bytes i mode cells cell number found =
                         from separator bytes i Start cells cell number found
 
                     else
-                        from separator bytes i Plain cells (Bytes.slice 0 seen mark) number found
+                        -- It only began like the mark, and so may a separator.
+                        from separator (Bytes.append (Bytes.slice 0 seen mark) (Bytes.slice i (Bytes.width bytes) bytes)) 0 Start cells cell number found
 
 
 joined : Bytes -> Bytes -> Bytes
 joined before after =
     if Bytes.width before == 0 then
         after
+
+    else if Bytes.width after == 0 then
+        before
 
     else
         Bytes.append before after
@@ -431,7 +471,7 @@ mark =
 {-| With the last row, which may have no end.
 -}
 finished : Reading -> List Row -> Result Error (List Row)
-finished { mode, cells, cell, number } found =
+finished { mode, cells, cell, held, number } found =
     let
         last text =
             Ok (List.push { number, cells = List.push (Bytes.toStringLossy text) cells } found)
@@ -458,7 +498,7 @@ finished { mode, cells, cell, number } found =
                 last cell
 
         _ ->
-            last cell
+            last (joined cell held)
 
 
 

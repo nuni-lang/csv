@@ -36,6 +36,10 @@ reading =
         , is "letters of all kinds" "é,😀\n" [ [ "é", "😀" ] ]
         , test "another separator" <| \_ -> Csv.toRows ';' "a;1,5\n" |> Expect.equal (Ok [ [ "a", "1,5" ] ])
         , test "one of several bytes" <| \_ -> Csv.toRows '·' "a·b\n" |> Expect.equal (Ok [ [ "a", "b" ] ])
+        , test "and others that begin with the same byte are none" <|
+            \_ -> Csv.toRows '·' "´·\"·\"\"\"´·µ\n·´" |> Expect.equal (Ok [ [ "´", "·\"´", "µ" ], [ "", "´" ] ])
+        , test "also one that begins like the mark before a text" <|
+            \_ -> [ "﹐a﹐b", "\u{FEFF}﹐a", "﹑﹐a" ] |> List.map (Csv.toRows '﹐') |> Expect.equal [ Ok [ [ "", "a", "b" ] ], Ok [ [ "", "a" ] ], Ok [ [ "﹑", "a" ] ] ]
         , test "a quote that is not closed" <|
             \_ -> Csv.toRows ',' "a\n\nb,\"c\nd\n" |> Expect.equal (Err { row = 3, reason = "a quote is not closed" })
         ]
@@ -126,6 +130,23 @@ streams =
                 |> List.map (\at -> Stream.fromList [ Bytes.slice 0 at whole, Bytes.slice at 1000 whole ] |> Csv.rows ',' identity |> Stream.toList)
                 |> Task.sequence
                 |> Task.map (List.map Ok >> List.all ((==) (Csv.toRows ',' text)) >> Expect.equal True)
+                |> Task.mapError Csv.errorToString
+            )
+        , task "a separator that is cut" <|
+            ([ ( '·', "a·´·\"·\"·\n··µ" ), ( '€', "€₫\n₫€\u{000D}€\"€\"" ), ( '😀', "😁😀\"😀\"😀🙀\n😀" ), ( '﹐', "﹐a﹑﹐" ) ]
+                |> List.map
+                    (\( separator, table ) ->
+                        let
+                            bytes =
+                                Bytes.fromString table
+
+                            by size =
+                                List.range 0 (Bytes.width bytes // size) |> List.map (\i -> Bytes.slice (i * size) ((i + 1) * size) bytes) |> Stream.fromList |> Csv.rows separator identity |> Stream.toList
+                        in
+                        List.range 1 5 |> List.map by |> Task.sequence |> Task.map (List.all (\found -> Ok found == Csv.toRows separator table))
+                    )
+                |> Task.sequence
+                |> Task.map (Expect.equal [ True, True, True, True ])
                 |> Task.mapError Csv.errorToString
             )
         , task "values, up to what is wrong" <|
